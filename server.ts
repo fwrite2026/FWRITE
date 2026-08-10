@@ -50,6 +50,11 @@ interface User {
   profilePicture?: string;
   gender?: "male" | "female";
   mustChangePassword?: boolean;
+  googleLinked?: boolean;
+  googleDriveConnected?: boolean;
+  googleDriveEmail?: string;
+  googleDriveAccessToken?: string;
+  googleDriveUpdatedAt?: string;
   createdAt?: string;
 }
 
@@ -172,6 +177,8 @@ interface Essay {
   teacherId: string;
   title: string;
   writingTask?: string;
+  assessmentType?: AssessmentType;
+  customRubric?: CustomRubricCriterion[];
   originalText: string;
   analyzedAt: string;
   metrics: EssayMetric;
@@ -214,10 +221,10 @@ function generateAccessCode(role: string = "USER"): string {
 const initialDbState: Schema = {
   users: [
     {
-      id: "user_admin",
-      email: "admin@example.com",
-      passwordHash: crypto.createHash("sha256").update("password" + HASH_SALT).digest("hex"),
-      name: "System Administrator",
+      id: "user_admin_fwritenoreply",
+      email: "fwritenoreply@gmail.com",
+      passwordHash: crypto.createHash("sha256").update("admin" + HASH_SALT).digest("hex"),
+      name: "F-WRITE Admin",
       role: "admin",
       status: "active",
       accessCode: "FW-ADMIN-2026-001",
@@ -262,19 +269,41 @@ function readDb(): Schema {
     }
     let updated = false;
 
-    // Ensure Admin account exists
-    if (!parsed.users.some((u) => u.email === "admin@example.com" || u.role === "admin")) {
-      parsed.users.push({
-        id: "user_admin",
-        email: "admin@example.com",
-        passwordHash: crypto.createHash("sha256").update("password" + HASH_SALT).digest("hex"),
-        name: "System Administrator",
+    // Deduplicate user IDs if any duplicate ID exists
+    const seenUserIds = new Set<string>();
+    parsed.users.forEach((u) => {
+      if (!u.id || seenUserIds.has(u.id)) {
+        u.id = "user_" + crypto.randomUUID();
+        updated = true;
+      }
+      seenUserIds.add(u.id);
+    });
+
+    // Ensure main Admin account exists and has initial password 'admin'
+    let adminUser = parsed.users.find((u) => u.email === "fwritenoreply@gmail.com");
+    if (!adminUser) {
+      adminUser = {
+        id: "user_admin_fwritenoreply",
+        email: "fwritenoreply@gmail.com",
+        passwordHash: crypto.createHash("sha256").update("admin" + HASH_SALT).digest("hex"),
+        name: "F-WRITE Admin",
         role: "admin",
         status: "active",
         accessCode: "FW-ADMIN-2026-001",
         createdAt: new Date().toISOString()
-      });
+      };
+      parsed.users.push(adminUser);
       updated = true;
+    } else {
+      if (adminUser.role !== "admin" || adminUser.status !== "active") {
+        adminUser.role = "admin";
+        adminUser.status = "active";
+        updated = true;
+      }
+      if (!adminUser.passwordHash) {
+        adminUser.passwordHash = crypto.createHash("sha256").update("admin" + HASH_SALT).digest("hex");
+        updated = true;
+      }
     }
 
     // Ensure Default Teacher account exists
@@ -294,7 +323,7 @@ function readDb(): Schema {
 
     // Ensure all users have roles, status, and accessCode
     parsed.users.forEach((u) => {
-      if (!u.role) u.role = u.id === "user_admin" ? "admin" : "teacher";
+      if (!u.role) u.role = u.id.includes("admin") ? "admin" : "teacher";
       if (!u.status) u.status = "active";
       if (!u.accessCode) u.accessCode = generateAccessCode(u.role);
       if (!u.createdAt) u.createdAt = new Date().toISOString();
@@ -429,7 +458,7 @@ app.post("/api/auth/register", (req, res) => {
 });
 
 app.post("/api/auth/google", (req, res) => {
-  const { email, name, profilePicture, accessCode } = req.body;
+  const { email, name, profilePicture, accessCode, googleAccessToken } = req.body;
   if (!email) {
     return res.status(400).json({ error: "Email is required for Google Sign-In." });
   }
@@ -455,6 +484,11 @@ app.post("/api/auth/google", (req, res) => {
       accessCode: generatedCode,
       profilePicture: profilePicture || "",
       gender: "female",
+      googleLinked: true,
+      googleDriveConnected: true,
+      googleDriveEmail: normalizedEmail,
+      googleDriveAccessToken: googleAccessToken || "",
+      googleDriveUpdatedAt: new Date().toISOString(),
       createdAt: new Date().toISOString()
     };
     db.users.push(user);
@@ -464,6 +498,24 @@ app.post("/api/auth/google", (req, res) => {
       return res.status(403).json({ error: "Account is disabled or suspended. Please contact your administrator." });
     }
     let updated = false;
+
+    // Set googleLinked flag on existing account
+    if (!user.googleLinked) {
+      user.googleLinked = true;
+      updated = true;
+    }
+
+    // Connect Google Drive by default when logging in with Google
+    if (!user.googleDriveConnected || user.googleDriveEmail !== normalizedEmail) {
+      user.googleDriveConnected = true;
+      user.googleDriveEmail = normalizedEmail;
+      updated = true;
+    }
+    if (googleAccessToken) {
+      user.googleDriveAccessToken = googleAccessToken;
+      user.googleDriveUpdatedAt = new Date().toISOString();
+      updated = true;
+    }
 
     // If user is pending and provided access code now, verify and activate
     if (user.status === "pending" && accessCode) {
@@ -502,13 +554,20 @@ app.post("/api/auth/google", (req, res) => {
       id: user.id,
       email: normalizedEmail,
       name: user.name,
-      role: user.role || "student",
+      title: user.title,
+      role: user.role || "teacher",
       status: user.status || "active",
       accessCode: user.accessCode,
       school: user.school || "",
       userClass: user.userClass || "",
       profilePicture: user.profilePicture || "",
       gender: user.gender || "female",
+      mustChangePassword: !!user.mustChangePassword,
+      hasPassword: !!(user.passwordHash && user.passwordHash.length > 0),
+      googleLinked: true,
+      googleDriveConnected: !!user.googleDriveConnected,
+      googleDriveEmail: user.googleDriveEmail || normalizedEmail,
+      googleDriveAccessToken: user.googleDriveAccessToken || "",
     },
   });
 });
@@ -523,8 +582,19 @@ app.post("/api/auth/login", (req, res) => {
   const normalizedEmail = email.toLowerCase().trim();
   const user = db.users.find((u) => u.email === normalizedEmail);
 
-  if (!user || user.passwordHash !== hashPassword(password)) {
-    return res.status(400).json({ error: "Invalid email or password." });
+  if (!user) {
+    return res.status(400).json({ error: "Email hoặc mật khẩu không chính xác (Invalid email or password)." });
+  }
+
+  // Account created via Google only with no password set yet
+  if (!user.passwordHash || user.passwordHash.length === 0) {
+    return res.status(400).json({
+      error: "Tài khoản này hiện được tạo bằng Google Sign-In và chưa thiết lập mật khẩu F-WRITE. Vui lòng chọn 'Tiếp tục với Google' để đăng nhập, hoặc sử dụng tính năng Quên Mật Khẩu / Cài Đặt Hồ Sơ để tạo mật khẩu."
+    });
+  }
+
+  if (user.passwordHash !== hashPassword(password)) {
+    return res.status(400).json({ error: "Email hoặc mật khẩu không chính xác (Invalid email or password)." });
   }
 
   // Check account status
@@ -554,6 +624,7 @@ app.post("/api/auth/login", (req, res) => {
       id: user.id,
       email: normalizedEmail,
       name: user.name,
+      title: user.title,
       role: user.role || "teacher",
       status: user.status || "active",
       accessCode: user.accessCode,
@@ -562,6 +633,11 @@ app.post("/api/auth/login", (req, res) => {
       profilePicture: user.profilePicture || "",
       gender: user.gender || "female",
       mustChangePassword: !!user.mustChangePassword,
+      hasPassword: true,
+      googleLinked: !!user.googleLinked,
+      googleDriveConnected: !!user.googleDriveConnected,
+      googleDriveEmail: user.googleDriveEmail || (user.googleLinked ? user.email : ""),
+      googleDriveAccessToken: user.googleDriveAccessToken || "",
     },
   });
 });
@@ -672,7 +748,12 @@ app.get("/api/auth/me", (req, res) => {
       userClass: user.userClass || "",
       profilePicture: user.profilePicture || "",
       gender: user.gender || "female",
-      mustChangePassword: !!user.mustChangePassword
+      mustChangePassword: !!user.mustChangePassword,
+      hasPassword: !!(user.passwordHash && user.passwordHash.length > 0),
+      googleLinked: !!user.googleLinked,
+      googleDriveConnected: !!user.googleDriveConnected,
+      googleDriveEmail: user.googleDriveEmail || (user.googleLinked ? user.email : ""),
+      googleDriveAccessToken: user.googleDriveAccessToken || "",
     },
   });
 });
@@ -682,7 +763,7 @@ app.get("/api/auth/me", (req, res) => {
 app.get("/api/admin/users", authenticate, (req, res) => {
   const db = readDb();
 
-  // Return users with sanitized fields including Title
+  // Return users with sanitized fields including Title and Google Drive Status
   const usersList = db.users.map((u) => ({
     id: u.id,
     email: u.email,
@@ -694,6 +775,9 @@ app.get("/api/admin/users", authenticate, (req, res) => {
     school: u.school || "",
     userClass: u.userClass || "",
     gender: u.gender,
+    googleLinked: !!u.googleLinked,
+    googleDriveConnected: !!u.googleDriveConnected,
+    googleDriveEmail: u.googleDriveEmail || (u.googleLinked ? u.email : ""),
     createdAt: u.createdAt || new Date().toISOString()
   }));
 
@@ -957,14 +1041,17 @@ app.put("/api/auth/me", authenticate, (req, res) => {
       school: school || "",
       userClass: userClass || "",
       profilePicture: profilePicture || "",
+      googleDriveConnected: !!db.users[userIndex].googleDriveConnected,
+      googleDriveEmail: db.users[userIndex].googleDriveEmail || "",
+      googleDriveAccessToken: db.users[userIndex].googleDriveAccessToken || "",
     }
   });
 });
 
-app.put("/api/auth/me/password", authenticate, (req, res) => {
-  const { currentTeacherId, currentPassword, newPassword } = req.body;
-  if (!currentPassword || !newPassword) {
-    return res.status(400).json({ error: "Current password and new password are required." });
+app.put("/api/auth/me/google-drive", authenticate, (req, res) => {
+  const { currentTeacherId, googleDriveEmail, googleDriveAccessToken } = req.body;
+  if (!googleDriveEmail) {
+    return res.status(400).json({ error: "Google Drive email is required." });
   }
 
   const db = readDb();
@@ -974,18 +1061,110 @@ app.put("/api/auth/me/password", authenticate, (req, res) => {
   }
 
   const user = db.users[userIndex];
-  if (user.passwordHash !== hashPassword(currentPassword)) {
-    return res.status(400).json({ error: "Incorrect current password." });
+  user.googleDriveConnected = true;
+  user.googleDriveEmail = googleDriveEmail.toLowerCase().trim();
+  if (googleDriveAccessToken) {
+    user.googleDriveAccessToken = googleDriveAccessToken;
+  }
+  user.googleDriveUpdatedAt = new Date().toISOString();
+
+  writeDb(db);
+
+  res.json({
+    message: "Google Drive connected successfully.",
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role || "teacher",
+      googleDriveConnected: true,
+      googleDriveEmail: user.googleDriveEmail,
+      googleDriveAccessToken: user.googleDriveAccessToken || "",
+      googleDriveUpdatedAt: user.googleDriveUpdatedAt
+    }
+  });
+});
+
+app.post("/api/auth/me/google-drive/disconnect", authenticate, (req, res) => {
+  const { currentTeacherId } = req.body;
+
+  const db = readDb();
+  const userIndex = db.users.findIndex((u) => u.id === currentTeacherId);
+  if (userIndex === -1) {
+    return res.status(404).json({ error: "User not found" });
   }
 
-  if (newPassword.length < 6) {
+  const user = db.users[userIndex];
+  user.googleDriveConnected = false;
+  user.googleDriveEmail = "";
+  user.googleDriveAccessToken = "";
+  user.googleDriveUpdatedAt = new Date().toISOString();
+
+  writeDb(db);
+
+  res.json({
+    message: "Google Drive disconnected successfully.",
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      role: user.role || "teacher",
+      googleDriveConnected: false,
+      googleDriveEmail: "",
+      googleDriveAccessToken: "",
+      googleDriveUpdatedAt: user.googleDriveUpdatedAt
+    }
+  });
+});
+
+app.put("/api/auth/me/password", authenticate, (req, res) => {
+  const { currentTeacherId, currentPassword, newPassword } = req.body;
+  
+  const db = readDb();
+  const userIndex = db.users.findIndex((u) => u.id === currentTeacherId);
+  if (userIndex === -1) {
+    return res.status(404).json({ error: "User not found" });
+  }
+
+  const user = db.users[userIndex];
+  const hasExistingPassword = !!(user.passwordHash && user.passwordHash.length > 0);
+
+  if (hasExistingPassword) {
+    if (!currentPassword) {
+      return res.status(400).json({ error: "Current password is required." });
+    }
+    if (user.passwordHash !== hashPassword(currentPassword)) {
+      return res.status(400).json({ error: "Incorrect current password." });
+    }
+  }
+
+  if (!newPassword || newPassword.length < 6) {
     return res.status(400).json({ error: "New password must be at least 6 characters long." });
   }
 
   user.passwordHash = hashPassword(newPassword);
+  user.mustChangePassword = false;
   writeDb(db);
 
-  res.json({ message: "Password changed successfully." });
+  res.json({
+    message: hasExistingPassword ? "Password changed successfully." : "Password created successfully.",
+    user: {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      title: user.title,
+      role: user.role || "teacher",
+      status: user.status || "active",
+      accessCode: user.accessCode,
+      school: user.school || "",
+      userClass: user.userClass || "",
+      profilePicture: user.profilePicture || "",
+      gender: user.gender || "female",
+      mustChangePassword: false,
+      hasPassword: true,
+      googleLinked: !!user.googleLinked,
+    }
+  });
 });
 
 async function sendTemporaryPasswordEmail(toEmail: string, tempPassword: string): Promise<{ success: boolean; sent: boolean; simulated: boolean; error?: string }> {
@@ -1095,6 +1274,18 @@ app.post("/api/auth/forgot-password", async (req, res) => {
     return res.json({
       success: true,
       message: "If an account is associated with this email address, you will receive further instructions shortly."
+    });
+  }
+
+  const targetUser = db.users[userIndex];
+  const hasExistingPassword = !!(targetUser.passwordHash && targetUser.passwordHash.length > 0);
+
+  // If user registered with Google and has no password set yet
+  if (!hasExistingPassword) {
+    return res.json({
+      success: true,
+      isGoogleOnly: true,
+      message: "Tài khoản này được đăng ký qua Google Sign-In và chưa khởi tạo mật khẩu. Vui lòng đăng nhập bằng nút 'Tiếp tục với Google'."
     });
   }
 
@@ -1705,6 +1896,127 @@ app.post("/api/send-report", authenticate, async (req, res) => {
 });
 
 // Helper for official IELTS Band rounding
+function alignAndSanitizeCustomRubric(
+  rawCriteriaList: any[],
+  customRubric: any[]
+): { alignedCriteria: CriterionAssessment[]; overallScore: number; maxScore: number } {
+  if (!customRubric || !Array.isArray(customRubric) || customRubric.length === 0) {
+    const totalAwarded = Math.round((rawCriteriaList || []).reduce((sum: number, c: any) => sum + (Number(c.score) || 0), 0) * 10) / 10;
+    const totalMax = Math.round((rawCriteriaList || []).reduce((sum: number, c: any) => sum + (Number(c.maxScore) || 10), 0) * 10) / 10;
+    return {
+      alignedCriteria: rawCriteriaList || [],
+      overallScore: totalAwarded || 8,
+      maxScore: totalMax || 10
+    };
+  }
+
+  const alignedCriteria: CriterionAssessment[] = [];
+
+  for (const rubricCriterion of customRubric) {
+    const cNameLower = (rubricCriterion.name || "").trim().toLowerCase();
+    const cId = rubricCriterion.id;
+
+    // Find matching raw criterion assessment from AI model output
+    let matchedRaw = (rawCriteriaList || []).find((raw: any) => {
+      if (raw.criterionId && raw.criterionId === cId) return true;
+      if (raw.criterionName && (raw.criterionName || "").trim().toLowerCase() === cNameLower) return true;
+      if (raw.criterionName && ((raw.criterionName || "").toLowerCase().includes(cNameLower) || cNameLower.includes((raw.criterionName || "").toLowerCase()))) return true;
+      return false;
+    });
+
+    const descriptors = Array.isArray(rubricCriterion.descriptors) && rubricCriterion.descriptors.length > 0
+      ? [...rubricCriterion.descriptors].sort((a: any, b: any) => Number(b.score) - Number(a.score))
+      : [];
+
+    const criterionMaxScore = descriptors.length > 0
+      ? Math.max(...descriptors.map((d: any) => Number(d.score) || 0))
+      : (Number(rubricCriterion.maxScore) || 10);
+
+    let finalScore = criterionMaxScore;
+    let selectedDescriptorText = "";
+    let nextDescriptorText = "";
+
+    if (descriptors.length > 0) {
+      if (matchedRaw) {
+        const rawScore = Number(matchedRaw.score);
+        const rawSelectedText = (matchedRaw.selectedDescriptorText || matchedRaw.explanation || "").toLowerCase();
+
+        // 1. Try exact or partial descriptor text match
+        let matchedDescriptor = descriptors.find((d: any) =>
+          d.description && rawSelectedText && rawSelectedText.includes(d.description.toLowerCase().trim())
+        );
+
+        // 2. If no text match, find descriptor with closest numerical score
+        if (!matchedDescriptor) {
+          if (!isNaN(rawScore)) {
+            let minDiff = Infinity;
+            descriptors.forEach((d: any) => {
+              const diff = Math.abs(Number(d.score) - rawScore);
+              if (diff < minDiff) {
+                minDiff = diff;
+                matchedDescriptor = d;
+              }
+            });
+          }
+        }
+
+        if (!matchedDescriptor) {
+          matchedDescriptor = descriptors[0];
+        }
+
+        finalScore = Number(matchedDescriptor.score);
+        selectedDescriptorText = matchedDescriptor.description || "";
+
+        // Find next descriptor (higher target level)
+        const idx = descriptors.findIndex((d: any) => d.id === matchedDescriptor!.id || (d.score === matchedDescriptor!.score && d.description === matchedDescriptor!.description));
+        if (idx > 0) {
+          nextDescriptorText = descriptors[idx - 1].description || "";
+        }
+      } else {
+        // AI model omitted this criterion completely -> default to top/middle level
+        const defaultDesc = descriptors[Math.min(1, descriptors.length - 1)];
+        finalScore = Number(defaultDesc.score);
+        selectedDescriptorText = defaultDesc.description || "";
+        if (descriptors.length > 1 && defaultDesc !== descriptors[0]) {
+          nextDescriptorText = descriptors[0].description || "";
+        }
+      }
+    } else {
+      // No explicit descriptors array, only numerical maxScore
+      if (matchedRaw) {
+        const rawScore = Number(matchedRaw.score);
+        finalScore = !isNaN(rawScore) ? Math.min(criterionMaxScore, Math.max(0, rawScore)) : criterionMaxScore;
+        selectedDescriptorText = matchedRaw.selectedDescriptorText || matchedRaw.explanation || "";
+        nextDescriptorText = matchedRaw.nextDescriptorText || "";
+      } else {
+        finalScore = Math.round(criterionMaxScore * 0.8 * 10) / 10;
+      }
+    }
+
+    alignedCriteria.push({
+      criterionId: cId,
+      criterionName: rubricCriterion.name,
+      score: Math.round(finalScore * 10) / 10,
+      maxScore: Math.round(criterionMaxScore * 10) / 10,
+      selectedDescriptorText: selectedDescriptorText || matchedRaw?.selectedDescriptorText || undefined,
+      nextDescriptorText: nextDescriptorText || matchedRaw?.nextDescriptorText || undefined,
+      evidence: Array.isArray(matchedRaw?.evidence) ? matchedRaw.evidence : [],
+      explanation: matchedRaw?.explanation || selectedDescriptorText || `Đạt mức mô tả (${finalScore}/${criterionMaxScore}) cho tiêu chí "${rubricCriterion.name}".`,
+      strengths: Array.isArray(matchedRaw?.strengths) && matchedRaw.strengths.length > 0
+        ? matchedRaw.strengths
+        : [`Bài viết đáp ứng các yêu cầu đặt ra cho tiêu chí "${rubricCriterion.name}".`],
+      improvements: Array.isArray(matchedRaw?.improvements) && matchedRaw.improvements.length > 0
+        ? matchedRaw.improvements
+        : [nextDescriptorText ? `Hướng đến mức tiếp theo: "${nextDescriptorText}"` : `Duy trì và phát huy tiêu chuẩn cho tiêu chí "${rubricCriterion.name}".`]
+    });
+  }
+
+  const overallScore = Math.round(alignedCriteria.reduce((sum, c) => sum + c.score, 0) * 10) / 10;
+  const maxScore = Math.round(alignedCriteria.reduce((sum, c) => sum + c.maxScore, 0) * 10) / 10;
+
+  return { alignedCriteria, overallScore, maxScore };
+}
+
 function calculateIeltsBandScore(criteria: { score: number }[]): number {
   if (!criteria || criteria.length === 0) return 6.5;
   const sum = criteria.reduce((acc, c) => acc + (Number(c.score) || 0), 0);
@@ -2490,42 +2802,19 @@ function localAnalyzeEssay(
       },
     ];
   } else if (assessmentType === "custom_rubric" && customRubric && customRubric.length > 0) {
-    criterionAssessments = customRubric.map(c => {
-      let selectedScore = Math.round(c.maxScore * 0.8 * 10) / 10;
-      let selectedText = "";
-      let nextText = "";
-
-      if (c.descriptors && c.descriptors.length > 0) {
-        const sorted = [...c.descriptors].sort((a, b) => b.score - a.score);
-        const matched = sorted.find(d => d.score <= selectedScore) || sorted[sorted.length - 1];
-        selectedScore = matched.score;
-        selectedText = matched.description;
-
-        const higherIndex = sorted.findIndex(d => d.id === matched.id) - 1;
-        if (higherIndex >= 0) {
-          nextText = sorted[higherIndex].description;
-        }
-      }
-
+    const rawCriteria = customRubric.map(c => {
+      let rawScore = c.maxScore;
+      if (errorCount > 3) rawScore = c.maxScore * 0.6;
+      else if (errorCount > 1) rawScore = c.maxScore * 0.8;
       return {
         criterionId: c.id,
         criterionName: c.name,
-        score: selectedScore,
-        maxScore: c.maxScore,
-        selectedDescriptorText: selectedText || undefined,
-        nextDescriptorText: nextText || undefined,
-        explanation: selectedText
-          ? `Đạt mức mô tả (${selectedScore}/${c.maxScore}): "${selectedText}". Bài viết đáp ứng tốt các yêu cầu do giáo viên thiết lập cho tiêu chí "${c.name}". / Achieved descriptor level (${selectedScore}/${c.maxScore}): "${selectedText}". Demonstrates strong performance under teacher-defined criteria for "${c.name}".`
-          : `Đánh giá theo tiêu chí "${c.name}": Đạt ${selectedScore}/${c.maxScore} điểm dựa trên nội dung và chất lượng tổng thể của bài viết. / Evaluated under "${c.name}": Awarded ${selectedScore}/${c.maxScore} pts based on overall content performance.`,
-        strengths: [
-          `Bài viết đáp ứng chính xác các yêu cầu đặt ra trong tiêu chí "${c.name}". / Satisfies criteria expectations defined for "${c.name}".`,
-          `Nội dung liên quan trực tiếp và thể hiện tốt kỹ năng trong thang đánh giá "${c.name}". / Content directly aligns with skills evaluated under "${c.name}".`
-        ],
-        improvements: [
-          nextText ? `Mục tiêu cần hướng tới để nâng điểm: "${nextText}". Hãy tập trung bổ sung chiều sâu cho phần thể hiện này. / Target descriptor to aim for: "${nextText}". Focus on deepening this aspect of your writing.` : `Tiếp tục duy trì và nâng cao chất lượng bài viết theo tiêu chí "${c.name}". / Maintain and build upon current standards for "${c.name}".`
-        ]
+        score: rawScore,
+        maxScore: c.maxScore
       };
     });
+    const aligned = alignAndSanitizeCustomRubric(rawCriteria, customRubric);
+    criterionAssessments = aligned.alignedCriteria;
   }
 
   const sumLocalScore = criterionAssessments.reduce((acc, c) => acc + (c.score || 0), 0);
@@ -2894,6 +3183,10 @@ Your core mission is to perform an exceptionally rigorous, sentence-by-sentence 
 ${assessmentTypeSpecificInstruction}
 
 CRITICAL DIRECTIVES ON DETECTION & FEEDBACK QUALITY:
+0. HOLISTIC CEFR DETERMINATION:
+   - Determine 'overallCefr' (A1, A2, B1, B2, C1, or C2) through a holistic evaluation of the student's writing across all linguistic dimensions (Grammar, Vocabulary, Coherence, and Task Fulfillment).
+   - 'overallCefr' MUST reflect the student's overall functional writing competence demonstrated in the text, considering performance across all criteria rather than taking a simple maximum level or naive isolated score.
+
 1. ZERO-TOLERANCE FOR GENERAL/LAZY FEEDBACK:
    - NEVER output generic, boilerplate comments like "Grammar is generally good", "Few grammatical mistakes", "Vocabulary is acceptable", or "Coherence is fine" if there is even a single error in the writing.
    - If there is even one mistake (e.g., a minor spelling typo, a lowercase "i", a missing period, or a subject-verb agreement error), you MUST detect it, log it in 'suggestions', and point it out specifically in the feedback.
@@ -3231,7 +3524,18 @@ Writing Task Prompt: ${selectedWritingTask}
           analyzedResult.metrics.overallIeltsBand = calculateIeltsBandScore(criteriaList);
         }
       } else if (assessmentType === "custom_rubric") {
-        if (criteriaList.length > 0) {
+        if (customRubric && Array.isArray(customRubric) && customRubric.length > 0) {
+          const { alignedCriteria, overallScore, maxScore } = alignAndSanitizeCustomRubric(
+            criteriaList,
+            customRubric
+          );
+          analyzedResult.metrics.criterionAssessments = alignedCriteria;
+          analyzedResult.metrics.overallCustomScore = {
+            score: overallScore,
+            maxScore: maxScore
+          };
+          analyzedResult.metrics.customRubric = customRubric;
+        } else if (criteriaList.length > 0) {
           const totalAwarded = criteriaList.reduce((sum: number, c: any) => sum + (Number(c.score) || 0), 0);
           const totalMax = criteriaList.reduce((sum: number, c: any) => sum + (Number(c.maxScore) || 0), 0);
           analyzedResult.metrics.overallCustomScore = {
@@ -3269,7 +3573,7 @@ Writing Task Prompt: ${selectedWritingTask}
 
 // Create and save graded essay
 app.post("/api/essays", authenticate, (req, res) => {
-  const { currentTeacherId, studentId, title, writingTask, originalText, metrics, feedback, suggestions, writingEnhancement } = req.body;
+  const { currentTeacherId, studentId, title, writingTask, originalText, metrics, feedback, suggestions, writingEnhancement, assessmentType, customRubric } = req.body;
 
   if (!studentId || !title || !originalText || !metrics || !feedback || !suggestions) {
     return res.status(400).json({ error: "Missing required fields to save essay feedback." });
@@ -3288,6 +3592,8 @@ app.post("/api/essays", authenticate, (req, res) => {
     teacherId: currentTeacherId,
     title,
     writingTask,
+    assessmentType: assessmentType || metrics.assessmentType,
+    customRubric: customRubric || metrics.customRubric,
     originalText,
     analyzedAt: new Date().toISOString(),
     metrics,

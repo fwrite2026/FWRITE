@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { 
   Users, UserPlus, Shield, CheckCircle, XCircle, Clock, Search, 
   RefreshCw, Edit3, Trash2, Key, Copy, Check, Filter, AlertTriangle, 
-  BookOpen, GraduationCap, UserCheck, Lock, ChevronDown, UserX, Sparkles, Mail
+  BookOpen, GraduationCap, UserCheck, Lock, ChevronDown, UserX, Sparkles, Mail, Cloud
 } from "lucide-react";
 import { User } from "../types";
 import { Language } from "../translations";
@@ -73,6 +73,68 @@ export default function AdminDashboard({
     message?: string;
     missingFields?: string[];
   }>({ isOpen: false });
+
+  // Admin Change Password Modal State
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
+  const [adminCurrentPassword, setAdminCurrentPassword] = useState("");
+  const [adminNewPassword, setAdminNewPassword] = useState("");
+  const [adminConfirmPassword, setAdminConfirmPassword] = useState("");
+  const [adminPassError, setAdminPassError] = useState<string | null>(null);
+  const [adminPassSuccess, setAdminPassSuccess] = useState<string | null>(null);
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+
+  const handleAdminChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminPassError(null);
+    setAdminPassSuccess(null);
+
+    if (!adminCurrentPassword) {
+      setAdminPassError(lang === "vi" ? "Vui lòng nhập mật khẩu hiện tại." : "Please enter current password.");
+      return;
+    }
+    if (!adminNewPassword) {
+      setAdminPassError(lang === "vi" ? "Vui lòng nhập mật khẩu mới." : "Please enter new password.");
+      return;
+    }
+    if (adminNewPassword.length < 6) {
+      setAdminPassError(lang === "vi" ? "Mật khẩu mới phải từ 6 ký tự trở lên." : "New password must be at least 6 characters.");
+      return;
+    }
+    if (adminNewPassword !== adminConfirmPassword) {
+      setAdminPassError(lang === "vi" ? "Mật khẩu xác nhận không trùng khớp." : "New passwords do not match.");
+      return;
+    }
+
+    try {
+      setIsUpdatingPassword(true);
+      const res = await fetch("/api/auth/me/password", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`
+        },
+        body: JSON.stringify({ currentPassword: adminCurrentPassword, newPassword: adminNewPassword })
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || (lang === "vi" ? "Cập nhật mật khẩu thất bại." : "Failed to update password."));
+      }
+
+      setAdminPassSuccess(lang === "vi" ? "Đổi mật khẩu Admin thành công!" : "Admin password changed successfully!");
+      setAdminCurrentPassword("");
+      setAdminNewPassword("");
+      setAdminConfirmPassword("");
+      setTimeout(() => {
+        setIsChangePasswordOpen(false);
+        setAdminPassSuccess(null);
+      }, 1800);
+    } catch (err) {
+      setAdminPassError(err instanceof Error ? err.message : "Error updating password");
+    } finally {
+      setIsUpdatingPassword(false);
+    }
+  };
 
   const handleCopyResult = async (text: string, fieldName: string) => {
     try {
@@ -446,6 +508,23 @@ export default function AdminDashboard({
               </button>
             )}
 
+            {/* Change Admin Password Button */}
+            <button
+              onClick={() => {
+                setAdminPassError(null);
+                setAdminPassSuccess(null);
+                setAdminCurrentPassword("");
+                setAdminNewPassword("");
+                setAdminConfirmPassword("");
+                setIsChangePasswordOpen(true);
+              }}
+              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 font-extrabold text-xs rounded-xl transition-all shadow-xs flex items-center space-x-1.5 cursor-pointer border border-slate-700"
+              title={lang === "vi" ? "Đổi mật khẩu tài khoản Admin" : "Change Admin Password"}
+            >
+              <Lock className="w-3.5 h-3.5 text-amber-400" />
+              <span>{lang === "vi" ? "Đổi Mật Khẩu" : "Change Password"}</span>
+            </button>
+
             <button
               onClick={fetchUsers}
               className="p-2 text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors cursor-pointer border border-slate-700"
@@ -648,6 +727,21 @@ export default function AdminDashboard({
                               )}
                             </p>
                             <p className="text-[11px] text-slate-500 truncate">{u.email}</p>
+                            {u.googleDriveConnected ? (
+                              <div className="flex items-center gap-1 mt-0.5">
+                                <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.2 rounded border border-blue-200 flex items-center gap-1 w-fit">
+                                  <Cloud className="w-2.5 h-2.5 text-blue-600" />
+                                  <span>Drive: {u.googleDriveEmail || u.email}</span>
+                                </span>
+                              </div>
+                            ) : u.googleLinked ? (
+                              <div className="flex items-center gap-1 mt-0.5">
+                                <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 px-1.5 py-0.2 rounded border border-slate-200 flex items-center gap-1 w-fit">
+                                  <Cloud className="w-2.5 h-2.5 text-slate-500" />
+                                  <span>Google Account Connected</span>
+                                </span>
+                              </div>
+                            ) : null}
                           </div>
                         </div>
                       </td>
@@ -1039,6 +1133,110 @@ export default function AdminDashboard({
                 <span>{lang === "vi" ? "Xóa" : "Delete"}</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Change Password Modal */}
+      {isChangePasswordOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 animate-fadeIn space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center space-x-2.5">
+                <div className="p-2 bg-purple-100 rounded-xl text-purple-700">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base text-slate-800">
+                    {lang === "vi" ? "Đổi Mật Khẩu Admin" : "Change Admin Password"}
+                  </h3>
+                  <p className="text-xs text-slate-500 font-medium">
+                    {currentUser.email}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsChangePasswordOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                <UserX className="w-4 h-4" />
+              </button>
+            </div>
+
+            {adminPassError && (
+              <div className="p-3 bg-rose-50 border-l-4 border-rose-500 rounded-lg text-rose-700 text-xs font-semibold">
+                {adminPassError}
+              </div>
+            )}
+
+            {adminPassSuccess && (
+              <div className="p-3 bg-emerald-50 border-l-4 border-emerald-500 rounded-lg text-emerald-800 text-xs font-semibold">
+                {adminPassSuccess}
+              </div>
+            )}
+
+            <form onSubmit={handleAdminChangePassword} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1">
+                  {lang === "vi" ? "Mật Khẩu Hiện Tại" : "Current Password"}
+                </label>
+                <input
+                  type="password"
+                  value={adminCurrentPassword}
+                  onChange={(e) => setAdminCurrentPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1">
+                  {lang === "vi" ? "Mật Khẩu Mới (ít nhất 6 ký tự)" : "New Password (min 6 characters)"}
+                </label>
+                <input
+                  type="password"
+                  value={adminNewPassword}
+                  onChange={(e) => setAdminNewPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 uppercase tracking-wider mb-1">
+                  {lang === "vi" ? "Xác Nhận Mật Khẩu Mới" : "Confirm New Password"}
+                </label>
+                <input
+                  type="password"
+                  value={adminConfirmPassword}
+                  onChange={(e) => setAdminConfirmPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                  required
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end space-x-2.5">
+                <button
+                  type="button"
+                  onClick={() => setIsChangePasswordOpen(false)}
+                  className="px-4 py-2 border border-slate-200 text-slate-700 hover:bg-slate-50 font-bold text-xs rounded-xl cursor-pointer"
+                >
+                  {lang === "vi" ? "Hủy" : "Cancel"}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isUpdatingPassword}
+                  className="px-5 py-2 bg-purple-600 hover:bg-purple-700 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl cursor-pointer flex items-center space-x-1.5 disabled:opacity-50"
+                >
+                  {isUpdatingPassword && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{lang === "vi" ? "Lưu Mật Khẩu" : "Save Password"}</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

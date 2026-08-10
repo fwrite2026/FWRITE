@@ -6,5 +6,6 @@
   "storageBucket": "eloquent-presence-gdw77.firebasestorage.app",
   "messagingSenderId": "338454743675",
   "measurementId": "",
-  "oAuthClientId": "338454743675-eo3kidh149fllc9i8lbja6b8h69eldq9.apps.googleusercontent.com"
+  "oAuthClientId": "338454743675-eo3kidh149fllc9i8lbja6b8h69eldq9.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }

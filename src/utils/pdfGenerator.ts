@@ -1,6 +1,6 @@
 import { jsPDF } from "jspdf";
 import { Student, Essay } from "../types";
-import { calculateIeltsBandScore, formatIeltsBand, extractEssayDetailedMetrics } from "./scoreUtils";
+import { calculateIeltsBandScore, formatIeltsBand, extractEssayDetailedMetrics, validateAndSanitizeEssayMetrics } from "./scoreUtils";
 import { getCleanIeltsDescriptor } from "../components/IeltsTask2RubricPreview";
 
 // Helper to convert ArrayBuffer to Base64
@@ -712,26 +712,14 @@ export async function exportAssessmentToPDF(student: Student, essay: Essay, lang
     );
     y += 6;
 
-    // Large Score Board adapted to assessmentType
-    const currentAssessmentType = essay.metrics.assessmentType || essay.assessmentType || "paragraph";
+    // Pre-export validation and sanitization of essay metrics
+    const { essay: sanitizedEssay, errors: validationErrors } = validateAndSanitizeEssayMetrics(essay);
+    if (validationErrors.length > 0) {
+      console.warn("[PDF Generator] Pre-export score validation sanitized metrics:", validationErrors);
+    }
 
-    const taskAchievementScore = essay.metrics.taskAchievementAssessment?.score !== undefined 
-      ? essay.metrics.taskAchievementAssessment.score 
-      : 8;
-    const coherenceScore = essay.metrics.coherenceAssessment?.score !== undefined 
-      ? essay.metrics.coherenceAssessment.score 
-      : 7;
-    const vocabularyScoreValue = essay.metrics.vocabularyAssessment?.score !== undefined 
-      ? essay.metrics.vocabularyAssessment.score 
-      : (essay.metrics.vocabularyScore || 6);
-    const grammarScoreValue = essay.metrics.grammarAssessment?.score !== undefined 
-      ? essay.metrics.grammarAssessment.score 
-      : 6;
-
-    const scoresList = [taskAchievementScore, coherenceScore, vocabularyScoreValue, grammarScoreValue];
-    const overallScore = essay.metrics.overallScore !== undefined 
-      ? essay.metrics.overallScore 
-      : (scoresList.length > 0 ? Math.round((scoresList.reduce((a, b) => a + b, 0) / scoresList.length) * 10) / 10 : 5);
+    const detailedMetrics = extractEssayDetailedMetrics(sanitizedEssay, targetLang);
+    const currentAssessmentType = detailedMetrics.assessmentType;
 
     doc.setFillColor(240, 253, 250); // Emerald 50
     doc.setDrawColor(204, 251, 241); // Emerald 100
@@ -752,17 +740,11 @@ export async function exportAssessmentToPDF(student: Student, essay: Essay, lang
       doc.setFont(fontName, "bold");
       doc.setFontSize(18);
       doc.setTextColor(15, 118, 110);
-      let bandVal = "6.5";
-      if (essay.metrics.criterionAssessments && essay.metrics.criterionAssessments.length > 0) {
-        bandVal = formatIeltsBand(calculateIeltsBandScore(essay.metrics.criterionAssessments));
-      } else if (essay.metrics.overallIeltsBand !== undefined) {
-        bandVal = formatIeltsBand(essay.metrics.overallIeltsBand);
-      }
-      doc.text(`Band ${bandVal}`, margin + 6, y + 16);
-      doc.text(essay.metrics.overallCefr || "B2", margin + 110, y + 16);
+      doc.text(detailedMetrics.overallScoreDisplay, margin + 6, y + 16);
+      doc.text(detailedMetrics.overallCefr, margin + 110, y + 16);
     } else if (currentAssessmentType === "custom_rubric") {
       doc.text(
-        "OVERALL WRITING SCORE",
+        "OVERALL SCORE",
         margin + 6,
         y + 8
       );
@@ -771,13 +753,9 @@ export async function exportAssessmentToPDF(student: Student, essay: Essay, lang
       doc.setFont(fontName, "bold");
       doc.setFontSize(18);
       doc.setTextColor(15, 118, 110);
-      const customScore = essay.metrics.overallCustomScore || {
-        score: Math.round((essay.metrics.criterionAssessments?.reduce((acc, c) => acc + (c.score || 0), 0) || 0) * 10) / 10,
-        maxScore: Math.round((essay.metrics.criterionAssessments?.reduce((acc, c) => acc + (c.maxScore || 10), 0) || 10) * 10) / 10
-      };
-      const { score, maxScore } = customScore;
-      doc.text(`${score} / ${maxScore} pts`, margin + 6, y + 16);
-      const pct = maxScore > 0 ? Math.round((score / maxScore) * 100) : 0;
+      doc.text(detailedMetrics.overallScoreDisplay, margin + 6, y + 16);
+      const max = detailedMetrics.overallScoreMax || 10;
+      const pct = max > 0 ? Math.round((detailedMetrics.overallScore / max) * 100) : 0;
       doc.text(`${pct}%`, margin + 110, y + 16);
     } else {
       doc.text(
@@ -790,8 +768,8 @@ export async function exportAssessmentToPDF(student: Student, essay: Essay, lang
       doc.setFont(fontName, "bold");
       doc.setFontSize(18);
       doc.setTextColor(15, 118, 110);
-      doc.text(`${overallScore} / 10`, margin + 6, y + 16);
-      doc.text(essay.metrics.overallCefr || "A2", margin + 110, y + 16);
+      doc.text(detailedMetrics.overallScoreDisplay, margin + 6, y + 16);
+      doc.text(detailedMetrics.overallCefr, margin + 110, y + 16);
     }
 
     y += 28;
@@ -799,53 +777,11 @@ export async function exportAssessmentToPDF(student: Student, essay: Essay, lang
     // Categories Breakdown Table
     checkPageBreak(40, targetLang);
 
-    // Build metrics rows dynamically from criterionAssessments if present
-    let metricsRows: { name: string; level: string; scoreText: string }[] = [];
-    if (essay.metrics.criterionAssessments && essay.metrics.criterionAssessments.length > 0) {
-      metricsRows = essay.metrics.criterionAssessments.map(c => {
-        let scoreText = `${c.score} / ${c.maxScore}`;
-        if (currentAssessmentType === "ielts_task1" || currentAssessmentType === "ielts_task2") {
-          scoreText = `Band ${c.score}`;
-        } else if (currentAssessmentType === "paragraph") {
-          scoreText = `${c.score} / 10`;
-        } else if (currentAssessmentType === "custom_rubric") {
-          scoreText = `${c.score} / ${c.maxScore} pts`;
-        }
-        return {
-          name: c.criterionName,
-          level: c.cefrLevel || essay.metrics.overallCefr || "-",
-          scoreText
-        };
-      });
-    } else {
-      const taskAchievementScore = essay.metrics.taskAchievementAssessment?.score !== undefined ? essay.metrics.taskAchievementAssessment.score : 8;
-      const coherenceScore = essay.metrics.coherenceAssessment?.score !== undefined ? essay.metrics.coherenceAssessment.score : 7;
-      const vocabularyScoreValue = essay.metrics.vocabularyAssessment?.score !== undefined ? essay.metrics.vocabularyAssessment.score : (essay.metrics.vocabularyScore || 6);
-      const grammarScoreValue = essay.metrics.grammarAssessment?.score !== undefined ? essay.metrics.grammarAssessment.score : 6;
-
-      metricsRows = [
-        {
-          name: targetLang === "vi" ? "Hoàn thành đề bài (Task Achievement)" : "Task Achievement",
-          level: essay.metrics.cefrScores?.taskAchievement || essay.metrics.overallCefr || "A2",
-          scoreText: `${taskAchievementScore}/10`,
-        },
-        {
-          name: targetLang === "vi" ? "Mạch lạc & Liên kết (Coherence & Cohesion)" : "Coherence & Cohesion",
-          level: essay.metrics.cefrScores?.cohesionCoherence || essay.metrics.overallCefr || "A2",
-          scoreText: `${coherenceScore}/10`,
-        },
-        {
-          name: targetLang === "vi" ? "Vốn từ vựng (Vocabulary / Lexical Resource)" : "Vocabulary / Lexical Resource",
-          level: essay.metrics.cefrScores?.vocabulary || essay.metrics.overallCefr || "A2",
-          scoreText: `${vocabularyScoreValue}/10`,
-        },
-        {
-          name: targetLang === "vi" ? "Độ chính xác ngữ pháp (Grammar Range)" : "Grammatical Range & Accuracy",
-          level: essay.metrics.cefrScores?.grammar || essay.metrics.overallCefr || "A2",
-          scoreText: `${grammarScoreValue}/10`,
-        },
-      ];
-    }
+    const metricsRows = detailedMetrics.criteria.map(c => ({
+      name: c.name,
+      level: c.cefrLevel || detailedMetrics.overallCefr || "-",
+      scoreText: c.scoreText || `${c.score} / ${c.maxScore}`
+    }));
 
     // Draw simple custom table for category scores
     doc.setFillColor(248, 250, 252); // Header fill
@@ -1370,6 +1306,11 @@ export async function exportAssessmentToPDF(student: Student, essay: Essay, lang
         );
       });
     } else {
+      const taskAchievementScore = essay.metrics.taskAchievementAssessment?.score ?? 8;
+      const coherenceScore = essay.metrics.coherenceAssessment?.score ?? 7;
+      const vocabularyScoreValue = essay.metrics.vocabularyAssessment?.score ?? (essay.metrics.vocabularyScore || 6);
+      const grammarScoreValue = essay.metrics.grammarAssessment?.score ?? 6;
+
       renderCategoryBox(
         targetLang === "vi" ? "Hoàn thành đề bài" : "Task Achievement",
         essay.metrics.taskAchievementAssessment,

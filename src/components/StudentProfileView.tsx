@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { Student, Essay, Suggestion, CategoryAssessment, AssessmentType, CustomRubricCriterion, CriterionAssessment } from "../types";
+import { Student, Essay, Suggestion, CategoryAssessment, AssessmentType, CustomRubricCriterion, CriterionAssessment, User } from "../types";
 import { translations, Language } from "../translations";
 import { exportAssessmentToPDF } from "../utils/pdfGenerator";
 import { calculateIeltsBandScore, formatIeltsBand, extractEssayDetailedMetrics } from "../utils/scoreUtils";
@@ -9,6 +9,7 @@ import { CustomRubricBuilder } from "./CustomRubricBuilder";
 import { IeltsTask2RubricPreview, getCleanIeltsDescriptor } from "./IeltsTask2RubricPreview";
 import { PRESET_RUBRIC_TEMPLATES } from "../utils/rubricPresets";
 import { ValidationReminderModal } from "./ValidationReminderModal";
+import { GoogleDriveTroubleshootingModal } from "./GoogleDriveTroubleshootingModal";
 import {
   ArrowLeft,
   FileText,
@@ -37,7 +38,7 @@ import {
   Calculator,
   GripVertical
 } from "lucide-react";
-import { initAuth, googleSignIn, logoutGoogle } from "../utils/firebaseAuth";
+import { initAuth, googleSignIn, connectGoogleDrive, logoutGoogle } from "../utils/firebaseAuth";
 import { uploadPdfToDrive } from "../utils/googleDrive";
 import {
   ResponsiveContainer,
@@ -84,6 +85,7 @@ interface StudentProfileViewProps {
   lang?: Language;
   theme?: "green" | "purple" | "orange" | "blue";
   showToast?: (message: string, type: "success" | "info" | "alert") => void;
+  user?: User;
 }
 
 // Parse bilingual text (Vietnamese first, English second)
@@ -528,46 +530,9 @@ const renderDetailedAssessment = (essay: {
   suggestions: Essay["suggestions"];
   writingEnhancement?: Essay["writingEnhancement"];
 }, previousEssay: Essay | undefined, t: any, lang: string = "en") => {
-  const scores = [
-    essay.metrics.vocabularyAssessment?.score,
-    essay.metrics.grammarAssessment?.score,
-    essay.metrics.coherenceAssessment?.score,
-    essay.metrics.taskAchievementAssessment?.score,
-  ].filter((s): s is number => s !== undefined && s !== null);
-
-  const overallScore = scores.length > 0
-    ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10) / 10
-    : (essay.metrics.vocabularyScore || 0);
-
-  const overallCefr = essay.metrics.overallCefr || essay.metrics.targetCefr || "A2";
+  const detailedMetrics = extractEssayDetailedMetrics(essay, lang);
+  const currentType = detailedMetrics.assessmentType;
   const criteriaList = essay.metrics.criterionAssessments || [];
-  const currentType = essay.metrics.assessmentType || essay.assessmentType || "paragraph";
-
-  const calculateIeltsBand = () => {
-    if (criteriaList.length > 0) {
-      return calculateIeltsBandScore(criteriaList);
-    }
-    if (essay.metrics.overallIeltsBand !== undefined) return essay.metrics.overallIeltsBand;
-    return 6.5;
-  };
-
-  const calculateParagraphScore = () => {
-    if (criteriaList.length > 0) {
-      const sumMax = criteriaList.reduce((acc, c) => acc + (c.maxScore || 10), 0);
-      const sumScore = criteriaList.reduce((acc, c) => acc + (c.score || 0), 0);
-      if (sumMax === 10) return Math.round(sumScore * 10) / 10;
-      return Math.round((sumScore / sumMax * 10) * 10) / 10;
-    }
-    if (essay.metrics.overallScore !== undefined) return essay.metrics.overallScore;
-    return overallScore;
-  };
-
-  const calculateCustomScore = () => {
-    if (essay.metrics.overallCustomScore) return essay.metrics.overallCustomScore;
-    const score = Math.round(criteriaList.reduce((acc, c) => acc + (c.score || 0), 0) * 10) / 10;
-    const maxScore = Math.round(criteriaList.reduce((acc, c) => acc + (c.maxScore || 10), 0) * 10) / 10;
-    return { score: score || 8, maxScore: maxScore || 10 };
-  };
 
   return (
     <div className="space-y-6 text-left">
@@ -593,7 +558,6 @@ const renderDetailedAssessment = (essay: {
       {/* 1. Overall Score & Assessment Type Summary Cards */}
       {(() => {
         if (currentType === "ielts_task2" || currentType === "ielts_task1") {
-          const bandScore = calculateIeltsBand();
           return (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="bg-gradient-to-br from-amber-50 to-orange-50/50 border border-amber-200 rounded-2xl p-5 text-center flex flex-col justify-center items-center shadow-sm">
@@ -601,7 +565,7 @@ const renderDetailedAssessment = (essay: {
                   Overall IELTS Band Score
                 </span>
                 <div className="relative inline-flex items-center justify-center">
-                  <span className="text-4xl font-black text-amber-600">Band {formatIeltsBand(bandScore)}</span>
+                  <span className="text-4xl font-black text-amber-600">{detailedMetrics.overallScoreDisplay}</span>
                 </div>
                 <p className="text-[11px] text-amber-800 font-medium mt-2 font-sans">
                   {lang === "vi" ? "Tính từ 4 tiêu chí chuẩn IELTS" : "Calculated from 4 official IELTS criteria"}
@@ -613,7 +577,7 @@ const renderDetailedAssessment = (essay: {
                   {t.estimatedCefrLevel || "Equivalent CEFR Level"}
                 </span>
                 <span className="text-4xl font-black text-indigo-600 tracking-wide uppercase">
-                  {bandScore >= 8.5 ? "C2" : bandScore >= 7.0 ? "C1" : bandScore >= 5.5 ? "B2" : bandScore >= 4.0 ? "B1" : "A2"}
+                  {detailedMetrics.overallCefr}
                 </span>
                 <p className="text-[11px] text-indigo-700 font-medium mt-2 font-sans">
                   {lang === "vi" ? "Trình độ khung tham chiếu Châu Âu tương đương" : "Mapped European Framework CEFR Equivalent"}
@@ -622,7 +586,8 @@ const renderDetailedAssessment = (essay: {
             </div>
           );
         } else if (currentType === "custom_rubric") {
-          const customScore = calculateCustomScore();
+          const max = detailedMetrics.overallScoreMax || 10;
+          const pct = max > 0 ? Math.round((detailedMetrics.overallScore / max) * 100) : 0;
           return (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="bg-gradient-to-br from-indigo-50 to-violet-50/50 border border-indigo-200 rounded-2xl p-5 text-center flex flex-col justify-center items-center shadow-sm">
@@ -630,8 +595,8 @@ const renderDetailedAssessment = (essay: {
                   Overall Writing Score
                 </span>
                 <div className="relative inline-flex items-center justify-center">
-                  <span className="text-4xl font-black text-indigo-600">{customScore.score}</span>
-                  <span className="text-sm font-semibold text-indigo-800/60 ml-1">/ {customScore.maxScore}</span>
+                  <span className="text-4xl font-black text-indigo-600">{detailedMetrics.overallScore}</span>
+                  <span className="text-sm font-semibold text-indigo-800/60 ml-1">/ {max} pts</span>
                 </div>
                 <p className="text-[11px] text-indigo-700 font-medium mt-2 font-sans">
                   {lang === "vi" ? "Tổng điểm tích lũy theo các tiêu chí đã định nghĩa" : "Accumulated points from teacher custom criteria"}
@@ -643,7 +608,7 @@ const renderDetailedAssessment = (essay: {
                   {lang === "vi" ? "Tỷ Lệ Đạt Yêu Cầu" : "Percentage Achievement"}
                 </span>
                 <span className="text-4xl font-black text-emerald-600 tracking-wide">
-                  {Math.round((customScore.score / (customScore.maxScore || 10)) * 100)}%
+                  {pct}%
                 </span>
                 <p className="text-[11px] text-emerald-700 font-medium mt-2 font-sans">
                   {lang === "vi" ? "Tỷ lệ hoàn thành so với điểm số tối đa" : "Target completion ratio relative to maximum points"}
@@ -654,7 +619,6 @@ const renderDetailedAssessment = (essay: {
         }
 
         // Default Paragraph Writing (10-point scale + CEFR)
-        const pScore = calculateParagraphScore();
         return (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="bg-gradient-to-br from-emerald-50 to-teal-50/50 border border-emerald-100 rounded-2xl p-5 text-center flex flex-col justify-center items-center shadow-sm">
@@ -662,7 +626,7 @@ const renderDetailedAssessment = (essay: {
                 Overall Writing Score
               </span>
               <div className="relative inline-flex items-center justify-center">
-                <span className="text-4xl font-black text-emerald-600">{pScore}</span>
+                <span className="text-4xl font-black text-emerald-600">{detailedMetrics.overallScore}</span>
                 <span className="text-sm font-semibold text-emerald-800/60 ml-1">/ 10</span>
               </div>
               <p className="text-[11px] text-emerald-700 font-medium mt-2 font-sans">{lang === "vi" ? "Tổng điểm tính từ các tiêu chí thành phần" : "Total calculated score from criteria metrics"}</p>
@@ -670,7 +634,7 @@ const renderDetailedAssessment = (essay: {
 
             <div className="bg-gradient-to-br from-indigo-50 to-blue-50/50 border border-indigo-100 rounded-2xl p-5 text-center flex flex-col justify-center items-center shadow-sm">
               <span className="text-[10px] font-bold text-indigo-800 uppercase tracking-widest block mb-1">{t.estimatedCefrLevel || "Estimated CEFR Level"}</span>
-              <span className="text-4xl font-black text-indigo-600 tracking-wide uppercase">{overallCefr}</span>
+              <span className="text-4xl font-black text-indigo-600 tracking-wide uppercase">{detailedMetrics.overallCefr}</span>
               <p className="text-[11px] text-indigo-700 font-medium mt-2 font-sans">{t.cefrDeterminedText || "Automatically determined by writing features"}</p>
             </div>
           </div>
@@ -689,7 +653,6 @@ const renderDetailedAssessment = (essay: {
         {currentType === "ielts_task1" || currentType === "ielts_task2" ? (() => {
           const sum = criteriaList.reduce((acc, c) => acc + (c.score || 0), 0);
           const rawAvg = criteriaList.length > 0 ? (sum / criteriaList.length).toFixed(2) : "6.50";
-          const finalBand = calculateIeltsBand();
           return (
             <div className="space-y-2 text-xs text-slate-600">
               <p className="font-medium">
@@ -705,12 +668,13 @@ const renderDetailedAssessment = (essay: {
               </div>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-amber-50/80 p-2.5 rounded-lg border border-amber-200/60 font-semibold text-amber-900">
                 <span className="text-[11px]">Công thức: ({criteriaList.map(c => c.score).join(" + ") || "6.5 + 6.5 + 6.5 + 6.5"}) / 4 = {rawAvg}</span>
-                <span className="font-black text-amber-800 text-xs">➔ Overall Band: {formatIeltsBand(finalBand)}</span>
+                <span className="font-black text-amber-800 text-xs">➔ Overall Band: {detailedMetrics.overallScoreDisplay}</span>
               </div>
             </div>
           );
         })() : currentType === "custom_rubric" ? (() => {
-          const customScore = calculateCustomScore();
+          const max = detailedMetrics.overallScoreMax || 10;
+          const pct = max > 0 ? Math.round((detailedMetrics.overallScore / max) * 100) : 0;
           return (
             <div className="space-y-2 text-xs text-slate-600">
               <p className="font-medium">
@@ -725,13 +689,12 @@ const renderDetailedAssessment = (essay: {
                 ))}
               </div>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-indigo-50/80 p-2.5 rounded-lg border border-indigo-200/60 font-semibold text-indigo-900">
-                <span className="text-[11px]">Tổng điểm tích lũy: {criteriaList.map(c => `${c.score}`).join(" + ") || `${customScore.score}`}</span>
-                <span className="font-black text-indigo-800 text-xs">➔ Overall Score: {customScore.score} / {customScore.maxScore} pts ({Math.round((customScore.score / (customScore.maxScore || 10)) * 100)}%)</span>
+                <span className="text-[11px]">Tổng điểm tích lũy: {criteriaList.map(c => `${c.score}`).join(" + ") || `${detailedMetrics.overallScore}`}</span>
+                <span className="font-black text-indigo-800 text-xs">➔ Overall Score: {detailedMetrics.overallScore} / {max} pts ({pct}%)</span>
               </div>
             </div>
           );
         })() : (() => {
-          const pScore = calculateParagraphScore();
           return (
             <div className="space-y-2 text-xs text-slate-600">
               <p className="font-medium">
@@ -746,8 +709,8 @@ const renderDetailedAssessment = (essay: {
                 ))}
               </div>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-emerald-50/80 p-2.5 rounded-lg border border-emerald-200/60 font-semibold text-emerald-900">
-                <span className="text-[11px]">Tổng điểm tiêu chí: {criteriaList.map(c => `${c.score}`).join(" + ") || `${pScore}`}</span>
-                <span className="font-black text-emerald-800 text-xs">➔ Overall Writing Score: {pScore} / 10</span>
+                <span className="text-[11px]">Tổng điểm tiêu chí: {criteriaList.map(c => `${c.score}`).join(" + ") || `${detailedMetrics.overallScore}`}</span>
+                <span className="font-black text-emerald-800 text-xs">➔ Overall Writing Score: {detailedMetrics.overallScore} / 10</span>
               </div>
             </div>
           );
@@ -1030,7 +993,7 @@ const renderDetailedAssessment = (essay: {
 
       {/* 8. Writing Enhancement Suggestions */}
       {(() => {
-        const enhancement = essay.writingEnhancement || getWritingEnhancementFallback(overallCefr, essay.writingTask || "Writing Practice");
+        const enhancement = essay.writingEnhancement || getWritingEnhancementFallback(detailedMetrics.overallCefr, essay.writingTask || "Writing Practice");
         const isVi = lang === "vi";
         return (
           <div className="bg-white p-5 rounded-xl border border-slate-100 shadow-sm space-y-5">
@@ -1246,6 +1209,7 @@ export default function StudentProfileView({
   lang = "en",
   theme = "green",
   showToast,
+  user,
 }: StudentProfileViewProps) {
   const t = translations[lang];
 
@@ -1337,6 +1301,8 @@ export default function StudentProfileView({
   const [googleAccessToken, setGoogleAccessToken] = useState<string | null>(null);
   const [isUploadingToDrive, setIsUploadingToDrive] = useState<string | null>(null);
   const [driveUploadSuccess, setDriveUploadSuccess] = useState<{ fileName: string; viewLink: string } | null>(null);
+  const [showDriveTroubleshootingModal, setShowDriveTroubleshootingModal] = useState(false);
+  const [driveTroubleshootingError, setDriveTroubleshootingError] = useState("");
 
   // Chart Rubric Mode and Filtering States
   const [chartRubricMode, setChartRubricMode] = useState<"ielts_task2" | "custom_rubric">("ielts_task2");
@@ -1367,36 +1333,64 @@ export default function StudentProfileView({
     };
   }, []);
 
-  const ensureGoogleAuth = async (): Promise<string | null> => {
-    if (googleAccessToken) return googleAccessToken;
+  const ensureGoogleAuth = async (forceNewPopup = false): Promise<string | null> => {
+    if (!forceNewPopup && googleAccessToken && googleAccessToken !== "google_authenticated") {
+      return googleAccessToken;
+    }
+    if (!forceNewPopup && user?.googleDriveConnected && user?.googleDriveAccessToken && user.googleDriveAccessToken !== "google_authenticated") {
+      setGoogleAccessToken(user.googleDriveAccessToken);
+      return user.googleDriveAccessToken;
+    }
     
     try {
-      const result = await googleSignIn();
-      if (result) {
-        setFirebaseUser(result.user);
+      const result = await connectGoogleDrive();
+      if (result && result.accessToken) {
         setGoogleAccessToken(result.accessToken);
+
+        // Link Google Drive account to current F-WRITE account on server
+        const fwToken = localStorage.getItem("fwrite_token") || localStorage.getItem("teacher_token") || "";
+        if (fwToken) {
+          try {
+            await fetch("/api/auth/me/google-drive", {
+              method: "PUT",
+              headers: {
+                "Content-Type": "application/json",
+                "Authorization": `Bearer ${fwToken}`
+              },
+              body: JSON.stringify({
+                googleDriveEmail: result.email,
+                googleDriveAccessToken: result.accessToken
+              })
+            });
+          } catch (linkErr) {
+            console.error("Failed to persist Google Drive connection to server:", linkErr);
+          }
+        }
+
         return result.accessToken;
       }
     } catch (error: any) {
-      console.error("Google Drive Auth failed:", error);
+      const errCode = error?.code || "";
       const errMsg = error instanceof Error ? error.message : String(error);
-      const isIframe = window.self !== window.top;
+      setDriveTroubleshootingError(errMsg);
       
       let message = "";
-      if (errMsg.includes("popup-closed-by-user") || errMsg.includes("cancelled-popup-request")) {
-        if (isIframe) {
-          message = lang === "vi"
-            ? "Cửa sổ đăng nhập đã bị đóng hoặc bị chặn. Để tiếp tục, hãy nhấp vào nút 'Mở trong tab mới' (biểu tượng mũi tên ở góc trên bên phải màn hình xem trước này) để mở ứng dụng ở tab riêng và thử lại nhé!"
-            : "The sign-in popup was closed or blocked. Please click the 'Open in New Tab' icon in the top right of this preview panel to open the app in its own tab, then try again!";
-        } else {
-          message = lang === "vi"
-            ? "Bạn đã đóng cửa sổ đăng nhập Google trước khi hoàn tất. Vui lòng thử lại."
-            : "The Google Sign-In popup was closed before completing. Please try again.";
-        }
+      if (
+        errCode === "auth/popup-closed-by-user" ||
+        errCode === "auth/cancelled-popup-request" ||
+        errMsg.includes("popup-closed-by-user") ||
+        errMsg.includes("cancelled-popup-request")
+      ) {
+        console.warn("Google Drive sign-in popup was closed by user.");
+        message = lang === "vi"
+          ? "Cửa sổ kết nối Google Drive đã bị đóng. Vui lòng kết nối Google Drive để lưu báo cáo!"
+          : "The Google Drive popup was closed. Please connect Google Drive to save this report!";
       } else {
+        console.error("Google Drive Auth failed:", error);
+        setShowDriveTroubleshootingModal(true);
         message = lang === "vi" 
-          ? "Đăng nhập Google thất bại. Vui lòng cho phép quyền truy cập để tải báo cáo lên."
-          : "Google sign-in failed. Please grant permission to upload reports.";
+          ? "Kết nối Google Drive bị chặn. Vui lòng kiểm tra hướng dẫn xử lý lỗi Access Blocked."
+          : "Google Drive connection was blocked. Please review the Access Blocked troubleshooting guide.";
       }
 
       if (showToast) {
@@ -1469,7 +1463,7 @@ export default function StudentProfileView({
   };
 
   const handleUploadToDrive = async (essay: Essay, isLatestReport = false) => {
-    const tokenToUse = await ensureGoogleAuth();
+    let tokenToUse = await ensureGoogleAuth();
     if (!tokenToUse) return;
 
     const identifier = isLatestReport ? "report" : essay.id;
@@ -1489,20 +1483,76 @@ export default function StudentProfileView({
         ? `F-Write_Academic_Report_${sanitizedStudentName}_${new Date().toLocaleDateString().replace(/\//g, "-")}.pdf`
         : `F-Write_Assessment_${sanitizedStudentName}_${essay.id.slice(-6)}.pdf`;
 
-      // 4. Upload
-      const result = await uploadPdfToDrive(
-        tokenToUse,
-        pdfBlob,
-        fileName,
-        student.studentClass,
-        student.name,
-        lang
-      );
+      // 4. Ensure we have a valid token with Drive scope
+      if (tokenToUse === "google_authenticated") {
+        tokenToUse = (await ensureGoogleAuth(true)) || "";
+        if (!tokenToUse || tokenToUse === "google_authenticated") {
+          if (showToast) {
+            showToast(
+              lang === "vi"
+                ? `Vui lòng cho phép quyền truy cập Google Drive để tải báo cáo lên Google Drive.`
+                : `Please grant Google Drive permission to upload reports to Google Drive.`,
+              "alert"
+            );
+          }
+          return;
+        }
+      }
+
+      // 5. Upload with auto folder hierarchy (F-WRITE / Academic Year / Class / Student)
+      let result;
+      try {
+        result = await uploadPdfToDrive(
+          tokenToUse,
+          pdfBlob,
+          fileName,
+          student.studentClass,
+          student.name,
+          student.academicYear || "",
+          lang
+        );
+      } catch (uploadErr: any) {
+        // If expired or missing scope, re-prompt once for drive scope authorization
+        const errStr = String(uploadErr);
+        if (
+          errStr.includes("DRIVE_AUTH_EXPIRED") ||
+          errStr.includes("401") ||
+          errStr.includes("403") ||
+          errStr.includes("SCOPE_INSUFFICIENT")
+        ) {
+          console.warn("Drive token expired or restricted. Requesting fresh Google Drive OAuth token...");
+          const freshToken = await ensureGoogleAuth(true);
+          if (freshToken && freshToken !== "google_authenticated") {
+            result = await uploadPdfToDrive(
+              freshToken,
+              pdfBlob,
+              fileName,
+              student.studentClass,
+              student.name,
+              student.academicYear || "",
+              lang
+            );
+          } else {
+            throw uploadErr;
+          }
+        } else {
+          throw uploadErr;
+        }
+      }
       
       setDriveUploadSuccess({
         fileName,
         viewLink: result.webViewLink,
       });
+
+      if (showToast) {
+        showToast(
+          lang === "vi"
+            ? `Đã tự động tạo thư mục và tải báo cáo "${fileName}" lên Google Drive thành công!`
+            : `Created folder structure and uploaded "${fileName}" to Google Drive!`,
+          "success"
+        );
+      }
 
       // Update Drive status on server
       try {
@@ -1528,15 +1578,18 @@ export default function StudentProfileView({
         console.error("Failed to mark essay as uploaded to Google Drive:", patchErr);
       }
     } catch (error: any) {
-      console.error("Failed to upload to Google Drive:", error);
       const errMsg = error?.message || String(error);
-      const message = lang === "vi"
-        ? `Không thể tải báo cáo lên Google Drive: ${errMsg}`
-        : `Failed to upload the report to Google Drive: ${errMsg}`;
+      console.warn("Failed to upload to Google Drive:", error);
+      setDriveTroubleshootingError(errMsg);
+      setShowDriveTroubleshootingModal(true);
+
       if (showToast) {
-        showToast(message, "alert");
-      } else {
-        alert(message);
+        showToast(
+          lang === "vi"
+            ? `Không thể tải lên Google Drive: ${errMsg}`
+            : `Could not upload to Google Drive: ${errMsg}`,
+          "alert"
+        );
       }
     } finally {
       setIsUploadingToDrive(null);
@@ -4143,6 +4196,19 @@ export default function StudentProfileView({
         message={validationModal.message}
         missingFields={validationModal.missingFields}
         lang={lang}
+      />
+
+      {/* Google Drive Troubleshooting Modal */}
+      <GoogleDriveTroubleshootingModal
+        isOpen={showDriveTroubleshootingModal}
+        onClose={() => setShowDriveTroubleshootingModal(false)}
+        lang={lang}
+        errorDetail={driveTroubleshootingError}
+        userEmail={user?.googleDriveEmail || user?.email}
+        onRetry={async () => {
+          setShowDriveTroubleshootingModal(false);
+          await ensureGoogleAuth(true);
+        }}
       />
     </div>
   );

@@ -218,7 +218,9 @@ export default function AuthScreen({
         throw new Error(data.error || (lang === "vi" ? t.emailSendError : "Failed to request password reset."));
       }
 
-      if (data.simulated && data.tempPassword) {
+      if (data.isGoogleOnly) {
+        setResetSuccess(data.message || (lang === "vi" ? "Tài khoản của bạn được tạo qua Google Sign-In. Vui lòng sử dụng Đăng nhập bằng Google." : "This account uses Google Sign-In. Please log in with Google."));
+      } else if (data.simulated && data.tempPassword) {
         setTempPassword(data.tempPassword);
         setResetSuccess(t.smtpNotConfiguredNotice || "SMTP is not configured. Your temporary password is shown below.");
       } else {

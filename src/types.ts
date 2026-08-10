@@ -11,6 +11,12 @@ export interface User {
   profilePicture?: string;
   gender?: 'male' | 'female';
   mustChangePassword?: boolean;
+  hasPassword?: boolean;
+  googleLinked?: boolean;
+  googleDriveConnected?: boolean;
+  googleDriveEmail?: string;
+  googleDriveAccessToken?: string;
+  googleDriveUpdatedAt?: string;
   createdAt?: string;
 }
 
@@ -23,6 +29,7 @@ export interface Student {
   createdAt: string;
   studentClass?: string;
   classId?: string; // Reference to StudentClass
+  academicYear?: string;
   studentEmail?: string;
   parentEmail?: string;
 }

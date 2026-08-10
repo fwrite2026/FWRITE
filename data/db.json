@@ -1,0 +1,93 @@
+{
+  "users": [
+    {
+      "id": "user_admin_example",
+      "email": "admin@example.com",
+      "passwordHash": "f8823d623422de7f3d543a8b7792bf6732e610204e2c2c9909cf6d393c1b28fd",
+      "name": "System Administrator",
+      "role": "admin",
+      "status": "active",
+      "accessCode": "FW-ADMIN-2026-001",
+      "createdAt": "2026-08-10T13:35:28.179Z",
+      "title": "Mr.",
+      "gender": "male",
+      "school": "",
+      "userClass": "",
+      "profilePicture": ""
+    },
+    {
+      "id": "user_default",
+      "email": "teacher@example.com",
+      "passwordHash": "f8823d623422de7f3d543a8b7792bf6732e610204e2c2c9909cf6d393c1b28fd",
+      "name": "Default Teacher",
+      "role": "teacher",
+      "status": "active",
+      "accessCode": "FW-TEACHER-2026-001",
+      "createdAt": "2026-08-10T13:35:28.179Z"
+    },
+    {
+      "id": "user_491dc805-7e5e-44b0-a08f-e3f584d3bafe",
+      "email": "taminhkhoifpt@gmail.com",
+      "passwordHash": "7074297983388c37e140a5d5f5c359ee8d3b3a42142081fc89ca829a5c72a9cd",
+      "name": "Minh Khoi Ta",
+      "role": "teacher",
+      "status": "active",
+      "accessCode": "FW-TEACHER-2026-EXB8D6",
+      "profilePicture": "https://lh3.googleusercontent.com/a/ACg8ocLO5tloC5Rf7bAyai9myHPjbUItFVTxOJslmyOvUvf9WZsnSw=s96-c",
+      "gender": "male",
+      "googleLinked": true,
+      "createdAt": "2026-08-10T13:36:34.305Z",
+      "school": "",
+      "userClass": "",
+      "title": "Mr.",
+      "mustChangePassword": false
+    },
+    {
+      "id": "user_4c63b5b2-3e53-4bd9-bc78-74055ac50e39",
+      "email": "khoitm7@fpt.edu.vn",
+      "passwordHash": "",
+      "name": "Tạ Minh Khôi 【FE FSC HG】",
+      "role": "teacher",
+      "status": "active",
+      "accessCode": "FW-TEACHER-2026-EPSB2U",
+      "profilePicture": "https://lh3.googleusercontent.com/a/ACg8ocIuBNMm127Gt2CkUcq46Q-62QIMl93g0g7Zu_ZnpNXydVai9w=s96-c",
+      "gender": "female",
+      "googleLinked": true,
+      "createdAt": "2026-08-10T13:37:01.267Z",
+      "school": "",
+      "userClass": "",
+      "title": "Ms./Mrs."
+    },
+    {
+      "id": "user_admin_fwritenoreply",
+      "email": "fwritenoreply@gmail.com",
+      "passwordHash": "caf7ebd677ee823f1c3f9a5c4436b2a2244293d11810dc3f72125671fe8f509b",
+      "name": "F-WRITE Admin",
+      "role": "admin",
+      "status": "active",
+      "accessCode": "FW-ADMIN-2026-001",
+      "createdAt": "2026-08-10T13:41:44.673Z"
+    },
+    {
+      "id": "user_bde01d2a-b256-4961-ba7d-1f5abd113fd0",
+      "email": "khoi26fc00058@fsb.edu.vn",
+      "passwordHash": "7074297983388c37e140a5d5f5c359ee8d3b3a42142081fc89ca829a5c72a9cd",
+      "name": "Khôi Tạ Minh",
+      "role": "teacher",
+      "status": "active",
+      "accessCode": "FW-TEACHER-2026-A6NBT5",
+      "profilePicture": "",
+      "gender": "male",
+      "googleLinked": true,
+      "createdAt": "2026-08-10T13:45:36.246Z",
+      "title": "Mr.",
+      "school": "",
+      "userClass": "",
+      "mustChangePassword": false
+    }
+  ],
+  "students": [],
+  "essays": [],
+  "meetings": [],
+  "classes": []
+}

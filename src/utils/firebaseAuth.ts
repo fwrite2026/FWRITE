@@ -6,9 +6,6 @@ import firebaseConfig from "../../firebase-applet-config.json";
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 
-const provider = new GoogleAuthProvider();
-provider.setCustomParameters({ prompt: "select_account" });
-
 // Flag to indicate if we are in the middle of a sign-in flow
 let isSigningIn = false;
 // Cache the access token in memory
@@ -39,28 +36,73 @@ export const initAuth = (
   });
 };
 
-// Must be called from a button click or user interaction
+// Must be called from a button click or user interaction for basic login
 export const googleSignIn = async (): Promise<{ user: User; accessToken: string } | null> => {
   try {
     isSigningIn = true;
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     cachedAccessToken = credential?.accessToken || "google_authenticated";
     cachedUser = result.user;
     return { user: result.user, accessToken: cachedAccessToken };
   } catch (error: any) {
+    const errCode = error?.code || "";
+    const errMsg = error?.message || String(error);
+
+    // Check if error is related to popup closed by user
     if (
-      error?.code === "auth/popup-closed-by-user" ||
-      error?.code === "auth/cancelled-popup-request" ||
-      error?.message?.includes("popup-closed-by-user")
+      errCode === "auth/popup-closed-by-user" ||
+      errCode === "auth/cancelled-popup-request" ||
+      errMsg.includes("popup-closed-by-user") ||
+      errMsg.includes("cancelled-popup-request")
     ) {
       console.warn("Google Sign-In popup was closed before completion.");
-    } else {
-      console.error("Sign in error:", error);
+      throw error;
     }
+
+    console.error("Sign in error:", error);
     throw error;
   } finally {
     isSigningIn = false;
+  }
+};
+
+// Explicitly called when user chooses to Connect Google Drive
+export const connectGoogleDrive = async (): Promise<{ email: string; accessToken: string } | null> => {
+  try {
+    const provider = new GoogleAuthProvider();
+    provider.addScope("https://www.googleapis.com/auth/drive.file");
+    provider.setCustomParameters({ prompt: "select_account" });
+
+    const result = await signInWithPopup(auth, provider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    const accessToken = credential?.accessToken || "";
+    const email = result.user.email || "";
+
+    if (!accessToken) {
+      console.warn("No Google Drive access token returned from OAuth popup.");
+    }
+
+    return { email, accessToken };
+  } catch (error: any) {
+    const errCode = error?.code || "";
+    const errMsg = error?.message || String(error);
+
+    if (
+      errCode === "auth/popup-closed-by-user" ||
+      errCode === "auth/cancelled-popup-request" ||
+      errMsg.includes("popup-closed-by-user") ||
+      errMsg.includes("cancelled-popup-request")
+    ) {
+      console.warn("Connect Google Drive popup was closed before completion.");
+      throw error;
+    }
+
+    console.error("Connect Google Drive error:", error);
+    throw error;
   }
 };
 
