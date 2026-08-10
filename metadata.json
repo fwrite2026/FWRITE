@@ -1,0 +1,8 @@
+{
+  "name": "F-Write",
+  "description": "F-Write is a professional AI writing coach and CEFR-aligned assessment application. It provides educators with detailed grammar analysis, vocabulary range feedback, coherence reviews, and parent progress alerts with custom theme colors and multilingual support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
